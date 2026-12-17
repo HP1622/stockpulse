@@ -64,20 +64,46 @@ def get_prices(symbol: str, period: str = config.PRICE_HISTORY) -> pd.DataFrame:
 
     def fetch():
         import yfinance as yf
-        try:
-            df = yf.Ticker(ysym).history(period=period, interval="1d", auto_adjust=True)
-        except Exception:
-            return pd.DataFrame()
+        df = None
+        for attempt in range(2):
+            try:
+                df = yf.Ticker(ysym).history(period=period, interval="1d", auto_adjust=True)
+                if df is not None and not df.empty:
+                    break
+            except Exception:
+                time.sleep(1.5)
         if df is None or df.empty:
             return pd.DataFrame()
         df.index = pd.to_datetime(df.index).tz_localize(None)
-        return df[["Open", "High", "Low", "Close", "Volume"]].dropna()
+        return df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
 
     return _cached(f"px:{ysym}:{period}", fetch)
 
 
+def _extract(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """Pull one ticker's OHLCV out of a yf.download frame (handles both column layouts)."""
+    cols = ["Open", "High", "Low", "Close", "Volume"]
+    if raw is None or raw.empty:
+        return pd.DataFrame()
+    if isinstance(raw.columns, pd.MultiIndex):
+        lv0, lv1 = raw.columns.get_level_values(0), raw.columns.get_level_values(1)
+        if ticker in set(lv0):
+            df = raw[ticker]
+        elif ticker in set(lv1):
+            df = raw.xs(ticker, axis=1, level=1)
+        else:
+            return pd.DataFrame()
+    else:
+        df = raw
+    if not set(cols) <= set(df.columns):
+        return pd.DataFrame()
+    df = df[cols].dropna(subset=["Close"])
+    df.index = pd.to_datetime(df.index).tz_localize(None)
+    return df
+
+
 def get_many_prices(symbols: list[str], period: str = config.PRICE_HISTORY) -> dict[str, pd.DataFrame]:
-    """Batch download - much faster than one by one for a scanner."""
+    """Batch download (fast), with per-stock fallback for anything the batch missed."""
     if DEMO:
         return {s: _demo_prices(yahoo_symbol(s)) for s in symbols}
 
@@ -85,20 +111,26 @@ def get_many_prices(symbols: list[str], period: str = config.PRICE_HISTORY) -> d
         import yfinance as yf
         tickers = [yahoo_symbol(s) for s in symbols]
         out: dict[str, pd.DataFrame] = {}
-        try:
-            raw = yf.download(tickers, period=period, interval="1d", auto_adjust=True,
-                              group_by="ticker", progress=False, threads=True)
-        except Exception:
-            raw = None
+        raw = None
+        for attempt in range(2):
+            try:
+                raw = yf.download(tickers, period=period, interval="1d", auto_adjust=True,
+                                  group_by="ticker", progress=False, threads=True)
+                break
+            except Exception:
+                time.sleep(2)
         for s, t in zip(symbols, tickers):
             try:
-                df = raw[t] if raw is not None and len(tickers) > 1 else raw
-                df = df[["Open", "High", "Low", "Close", "Volume"]].dropna()
-                df.index = pd.to_datetime(df.index).tz_localize(None)
-                if not df.empty:
+                df = _extract(raw, t)
+                if len(df) > 5:
                     out[s] = df
             except Exception:
                 continue
+        missing = [s for s in symbols if s not in out]
+        for s in missing[:15]:  # don't hammer Yahoo if everything failed
+            df = get_prices(s, period)
+            if len(df) > 5:
+                out[s] = df
         return out
 
     return _cached(f"many:{','.join(symbols)}:{period}", fetch)

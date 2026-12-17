@@ -30,8 +30,17 @@ NEWS_NAMES = {
     "ASIANPAINT": "Asian Paints", "TITAN": "Titan Company", "ULTRACEMCO": "UltraTech Cement",
     "NTPC": "NTPC", "ONGC": "ONGC", "POWERGRID": "Power Grid", "COALINDIA": "Coal India",
     "M&M": "Mahindra & Mahindra", "ETERNAL": "Eternal Zomato", "JIOFIN": "Jio Financial",
-    "TRENT": "Trent Ltd", "BEL": "Bharat Electronics",
+    "TRENT": "Trent Ltd", "BEL": "Bharat Electronics", "APOLLOHOSP": "Apollo Hospitals",
+    "BAJAJ-AUTO": "Bajaj Auto", "BAJAJFINSV": "Bajaj Finserv", "CIPLA": "Cipla", "DRREDDY": "Dr Reddy's",
+    "EICHERMOT": "Eicher Motors", "GRASIM": "Grasim Industries", "HDFCLIFE": "HDFC Life",
+    "HEROMOTOCO": "Hero MotoCorp", "HINDALCO": "Hindalco", "INDUSINDBK": "IndusInd Bank",
+    "JSWSTEEL": "JSW Steel", "NESTLEIND": "Nestle India", "SBILIFE": "SBI Life",
+    "SHRIRAMFIN": "Shriram Finance", "TATACONSUM": "Tata Consumer",
 }
+
+
+def name_of(symbol: str) -> str:
+    return NEWS_NAMES.get(symbol, symbol.title())
 
 # Market-wide context tickers (Yahoo Finance symbols).
 MARKET_TICKERS = {
