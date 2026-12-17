@@ -117,11 +117,75 @@ def event_score(text: str) -> float:
     return max(-1.0, min(1.0, sum(d * s for _, d, s in ev)))
 
 
+# ---- Every listed company ------------------------------------------------
+COMMON = set("""
+india indian national bharat global capital finance financial power energy steel bank banking gold silver star sun
+jet max future new first united general international standard prime royal state super great city home life money
+market markets trade trading share shares stock stocks group holdings holding services service solutions systems
+technologies technology tech software infra infrastructure projects project developers development housing realty
+estate properties property land agro agri foods food sugar textiles textile mills cotton chemicals chemical pharma
+pharmaceuticals health healthcare hospital hospitals motors motor auto automotive engineering electricals electric
+electronics cables wires pipes plastics paper cement metals metal mining minerals oil gas petroleum ports shipping
+logistics airlines aviation media entertainment hotels hotel resorts travels travel tours education retail fashion
+jewellery diamonds gems leather rubber tyres glass ceramics paints castings forgings bearings valves pumps tools
+investments investment ventures commercial credit insurance asset assets fund securities exchange broking world
+digital data network networks communications telecom cable steels alloys ispat ferro special premier supreme
+modern standard universal continental eastern western southern northern central pacific asian oriental crystal
+diamond golden silverline orient omega alpha delta sigma apex peak summit vision mission action best value
+good smart quick rapid swift fast green blue white black red silver nova neo next one two three ten hundred
+time times today news live care cure life lifesciences sciences research labs laboratories biotech genetics
+organic natural pure fresh dairy milk rice tea coffee spices oils edible beverages breweries distilleries wines
+""".split())
+
+_BIG_RE = None
+_BIG_MAP: dict[str, str] = {}
+_SYM_RE = None
+
+
+def register_universe(df):
+    """Build aliases for every company in the NSE list (call once after loading it)."""
+    global _BIG_RE, _SYM_RE, _BIG_MAP
+    from core.universe import short_name
+    alias: dict[str, str] = {}
+    firsts: dict[str, list[str]] = {}
+    for sym, name in zip(df["symbol"], df["name"]):
+        sn = short_name(str(name)).lower()
+        words = [w for w in re.findall(r"[a-z0-9&]+", sn)]
+        if not words:
+            continue
+        firsts.setdefault(words[0], []).append(sym)
+        if len(words) >= 2 and not all(w in COMMON for w in words):
+            alias.setdefault(" ".join(words), sym)
+    for w, syms in firsts.items():
+        if len(syms) == 1 and len(w) >= 5 and w not in COMMON and not w.isdigit():
+            alias.setdefault(w, syms[0])
+    for a in list(alias):
+        if a in ALIASES:  # hand-made aliases win
+            alias.pop(a)
+    _BIG_MAP = alias
+    if alias:
+        pat = "|".join(re.escape(a) for a in sorted(alias, key=len, reverse=True))
+        _BIG_RE = re.compile(r"(?<![a-z0-9])(" + pat + r")(?![a-z0-9])", re.I)
+    syms = [s for s in df["symbol"] if re.fullmatch(r"[A-Z]{4,}", str(s)) and s.lower() not in COMMON]
+    if syms:
+        _SYM_RE = re.compile(r"(?<![A-Za-z])(" + "|".join(sorted(map(re.escape, syms), key=len, reverse=True))
+                             + r")(?![A-Za-z])")
+
+
 def find_stocks(text: str) -> list[str]:
     found = []
     for rx, sym in _ALIAS_RE:
         if rx.search(text) and sym not in found:
             found.append(sym)
+    if _BIG_RE is not None:
+        for m in _BIG_RE.finditer(text):
+            sym = _BIG_MAP.get(m.group(1).lower())
+            if sym and sym not in found:
+                found.append(sym)
+    if _SYM_RE is not None:
+        for m in _SYM_RE.finditer(text):
+            if m.group(1) not in found:
+                found.append(m.group(1))
     return found
 
 

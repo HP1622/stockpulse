@@ -39,8 +39,11 @@ NEWS_NAMES = {
 }
 
 
+EXTRA_NAMES: dict[str, str] = {}  # filled at runtime from the full NSE list
+
+
 def name_of(symbol: str) -> str:
-    return NEWS_NAMES.get(symbol, symbol.title())
+    return NEWS_NAMES.get(symbol) or EXTRA_NAMES.get(symbol) or symbol
 
 # Market-wide context tickers (Yahoo Finance symbols).
 MARKET_TICKERS = {
@@ -70,6 +73,7 @@ NEWS_LOOKBACK_HOURS = 72    # only headlines newer than this count
 NEWS_HALF_LIFE_HOURS = 24   # older headlines count less (half weight after this)
 SIGNAL_THRESHOLD = 0.15     # |score| above this = Bullish/Bearish, else Neutral
 STRONG_THRESHOLD = 0.40     # |score| above this = "Strong"
+ACTION_THRESHOLD = 0.25     # |score| needed for a BUY / SELL verdict (stricter than the label)
 
 PRICE_HISTORY = "2y"        # history pulled for indicators + backtest
 CACHE_MINUTES = 15          # how long downloaded data is reused

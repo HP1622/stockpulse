@@ -329,6 +329,10 @@ def page_help():
 A stock gets **BUY** only when the combined score is clearly positive, confidence isn't low, and the chart
 signals haven't done worse than guessing on that stock in the past. Otherwise it's **WAIT**.
 
+**Coverage**: every NSE-listed stock (about 2,000+) is scanned in the background: every 45 minutes during
+market hours, every 6 hours otherwise. Buy ideas only include stocks trading at least ₹5 crore a day, and BUY/SELL is
+given only to roughly the strongest 10% on each side (news-backed calls always qualify).
+
 **Stop-loss and targets** come from the stock's average daily move (ATR): stop about 1.5× below, targets 2× and 3.5× above.
 
 **Position size** keeps your loss at the stop to a fixed % of capital (1% is a common rule).

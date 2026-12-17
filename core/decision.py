@@ -13,9 +13,12 @@ def verdict(r: dict, edge: float | None = None) -> dict:
     atr, close = lv["atr"], r["close"]
 
     weak_history = edge is not None and edge < -0.03
-    if s >= config.SIGNAL_THRESHOLD and conf != "Low" and not weak_history:
+    # News that agrees with the chart lowers the bar a little
+    news_backed = r.get("news_count", 0) > 0 and r.get("news_score", 0) * s > 0
+    bar = config.SIGNAL_THRESHOLD if news_backed else config.ACTION_THRESHOLD
+    if s >= bar and conf != "Low" and not weak_history:
         action = "BUY"
-    elif s <= -config.SIGNAL_THRESHOLD and conf != "Low" and not weak_history:
+    elif s <= -bar and conf != "Low" and not weak_history:
         action = "SELL"
     else:
         action = "WAIT"

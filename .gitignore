@@ -2,3 +2,4 @@
 __pycache__/
 *.db
 watchlist.json
+nse_universe.csv

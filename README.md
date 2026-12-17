@@ -23,6 +23,7 @@ To try it with simulated data, without internet:
 |---|---|
 | Market overview | Overall mood for tomorrow (Nifty trend, India VIX, US markets, crude, headlines) |
 | News radar | Reads market news and searches for events across all companies (results, upgrades, orders, probes, block deals, USFDA). It lists stocks likely to rise or fall because of the news, and checks each against the price chart. It also shows which sectors macro news (RBI, crude, rupee, Fed, FII flows) helps or hurts |
+| Explore | Every NSE-listed stock (2,000+), scanned in the background, with screeners (breakouts, oversold, volume spikes, in the news), filters and a heatmap |
 | Stock scanner | Signal, confidence and stop level for your watchlist or all Nifty 50 stocks |
 | Stock deep-dive | Reasons for the signal, support/resistance, stop and target, chart, news, and a 2-year backtest |
 | Options (F&O) | PCR, max pain, OI support/resistance, and a defined-risk strategy idea with strikes and max loss |

@@ -1,6 +1,7 @@
 """Home, Explore, Stock and Watchlist pages."""
 from __future__ import annotations
 
+import time
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
@@ -12,7 +13,7 @@ import streamlit as st
 import config
 import store
 import ui
-from core import decision, events
+from core import decision, events, fullscan
 
 IST = timezone(timedelta(hours=5, minutes=30))
 PLOT_CFG = {"displayModeBar": False, "scrollZoom": False}
@@ -84,31 +85,59 @@ def page_home():
                                       1 if s > 0.1 else -1 if s < -0.1 else 0) for n, s, _ in mood["parts"]]),
                     unsafe_allow_html=True)
 
-    with _loading("Scanning Nifty 50 + your watchlist (news + charts)... first load takes ~30 s"):
-        res = store.scan(_universe())
-    if not res:
-        st.error("Couldn't load stock data right now. Pull down to refresh in a minute.")
-        return
-    buys = sorted([x for x in res if x["v"]["action"] == "BUY"], key=lambda x: -x["r"]["score"])
-    sells = sorted([x for x in res if x["v"]["action"] == "SELL"], key=lambda x: x["r"]["score"])
+    sc = store.full()
+    full = sc.results
+    store.scan_progress()
+    if full is not None and len(full):
+        pool = full[full["liquid"] & (full["traded_cr"] >= 5)]
+        buys = pool[pool["action"] == "BUY"].sort_values("score", ascending=False)
+        sells = pool[pool["action"] == "SELL"].sort_values("score")
+        age = int((time.time() - sc.finished) / 60) if sc.finished else 0
+        st.caption(f"Scanned {len(full):,} NSE stocks · updated {age} min ago · ideas shown only for stocks "
+                   "trading over ₹5 crore a day")
+        buy_cards = [ui.stock_card(r, r["v"]) for _, r in buys.head(9).iterrows()]
+        sell_cards = [ui.stock_card(r, r["v"]) for _, r in sells.head(6).iterrows()]
+        n_buy, n_sell = len(buys), len(sells)
+        res = None
+    else:
+        with _loading("Quick scan of Nifty 50 while the full market scan runs..."):
+            res = store.scan(_universe())
+        if not res:
+            st.error("Couldn't load stock data right now. Pull down to refresh in a minute.")
+            return
+        b = sorted([x for x in res if x["v"]["action"] == "BUY"], key=lambda x: -x["r"]["score"])
+        se = sorted([x for x in res if x["v"]["action"] == "SELL"], key=lambda x: x["r"]["score"])
+        buy_cards = [ui.stock_card(x["r"], x["v"]) for x in b[:6]]
+        sell_cards = [ui.stock_card(x["r"], x["v"]) for x in se[:6]]
+        n_buy, n_sell = len(b), len(se)
 
-    ui.section(f"Top buy ideas for the next 1-5 sessions · {len(buys)} found")
-    if buys:
-        ui.card_grid([ui.stock_card(x["r"], x["v"]) for x in buys[:6]])
+    ui.section(f"Top buy ideas for the next 1-5 sessions · {n_buy} found")
+    if buy_cards:
+        ui.card_grid(buy_cards)
     else:
         st.info("No strong buy setups today. Sitting out is a valid decision.")
 
-    ui.section(f"Avoid / weak stocks · {len(sells)} found")
-    if sells:
-        ui.card_grid([ui.stock_card(x["r"], x["v"]) for x in sells[:6]])
+    ui.section(f"Avoid / weak stocks · {n_sell} found")
+    if sell_cards:
+        ui.card_grid(sell_cards)
     else:
         st.caption("No clearly weak stocks right now.")
 
-    wl = set(ui.get_watchlist())
-    mine = [x for x in res if x["r"]["symbol"] in wl]
-    if mine:
+    if full is not None and len(full):
+        movers = full[full["liquid"] & (full["news_count"] > 0)].sort_values("news_score", key=abs, ascending=False)
+        if len(movers):
+            ui.section(f"In the news today · {len(movers)} stocks")
+            ui.card_grid([ui.stock_card(r, r["v"]) for _, r in movers.head(6).iterrows()])
+
+    wl = ui.get_watchlist()
+    if full is not None and len(full):
+        mine = full[full["symbol"].isin(wl)]
+        cards = [ui.stock_card(r, r["v"]) for _, r in mine.iterrows()]
+    else:
+        cards = [ui.stock_card(x["r"], x["v"]) for x in res if x["r"]["symbol"] in set(wl)]
+    if cards:
         ui.section("Your watchlist")
-        ui.card_grid([ui.stock_card(x["r"], x["v"]) for x in mine])
+        ui.card_grid(cards)
 
     ui.section("Market headlines")
     items = (mood.get("news") or [])[:6]
@@ -121,50 +150,87 @@ def page_home():
 
 # ---------------------------------------------------------------------------
 def page_explore():
-    st.markdown("<h1>Explore</h1>", unsafe_allow_html=True)
-    with _loading("Scanning stocks... first load takes ~30 s"):
-        res = store.scan(_universe())
-    if not res:
-        st.error("Couldn't load stock data right now.")
+    st.markdown("<h1>Explore all stocks</h1>", unsafe_allow_html=True)
+    sc = store.full()
+    store.scan_progress()
+    full = sc.results
+    if full is None or not len(full):
+        st.info("The first scan of every NSE stock takes a few minutes after the app wakes up. "
+                "This page fills in automatically - meanwhile, Home shows Nifty 50 ideas.")
         return
-    sector_of = {s: sec for sec, syms in events.SECTORS.items() for s in syms}
-    df = pd.DataFrame([{"Symbol": x["r"]["symbol"], "Name": config.name_of(x["r"]["symbol"]),
-                        "Sector": sector_of.get(x["r"]["symbol"], "Other"), "Action": x["v"]["action"],
-                        "Score": x["r"]["score"], "Price": x["r"]["close"], "1D %": x["r"]["change_pct"],
-                        "5D %": x["r"]["change5_pct"], "Confidence": x["r"]["confidence"], "RSI": x["r"]["rsi"],
-                        "News": x["r"]["news_score"], "Headlines": x["r"]["news_count"]} for x in res])
+    df = full.copy()
 
+    c1, c2 = st.columns([1.6, 1])
+    preset = c1.selectbox("Screener", list(fullscan.PRESETS), index=1)
+    liq = c2.selectbox("Min. daily trading", ["₹1 crore", "₹5 crore", "₹25 crore", "₹100 crore", "Any (incl. illiquid)"],
+                       index=1, help="Thinly traded stocks are easy to move and hard to exit.")
+    c3, c4 = st.columns([1.6, 1])
+    q = c3.text_input("Search", placeholder="Search name or symbol (e.g. suzlon, IRCTC)", label_visibility="collapsed")
+    inds = sorted(x for x in df["industry"].dropna().unique() if x != "Other")
+    ind = c4.selectbox("Industry", ["All industries"] + inds + ["Other"], label_visibility="collapsed")
+
+    lim = {"₹1 crore": 1, "₹5 crore": 5, "₹25 crore": 25, "₹100 crore": 100}.get(liq)
+    if lim:
+        df = df[df["traded_cr"] >= lim]
+    if ind != "All industries":
+        df = df[df["industry"] == ind]
+    if q:
+        names = df["symbol"].map(config.name_of)
+        df = df[df["symbol"].str.contains(q, case=False, regex=False) | names.str.contains(q, case=False, regex=False)]
+    f = fullscan.PRESETS[preset]
+    df = f(df) if f else df.sort_values("traded_cr", ascending=False)
+
+    st.caption(f"{len(df):,} stocks match · scanned {len(full):,} NSE stocks")
+    ui.card_grid([ui.stock_card(r, r["v"]) for _, r in df.head(12).iterrows()])
+
+    if len(df) > 12:
+        ui.section("Full list · tap a row to open the stock")
+        t = df.head(500)
+        table = pd.DataFrame({
+            "Stock": list(t["symbol"]),
+            "Name": [config.name_of(s) for s in t["symbol"]],
+            "Verdict": t["action"].map({"BUY": "🟢 BUY", "SELL": "🔴 SELL", "WAIT": "⚪ WAIT"}),
+            "Price": t["close"], "Today %": t["change_pct"], "1M %": t["change1m_pct"],
+            "Score": t["score"], "RSI": t["rsi"], "Vol x": t["vol_ratio"], "₹ cr/day": t["traded_cr"],
+            "News": t["news_count"], "Industry": t["industry"],
+        })
+        ev = st.dataframe(table, hide_index=True, width="stretch", height=520, on_select="rerun",
+                          selection_mode="single-row", key="explore_table", column_config={
+            "Price": st.column_config.NumberColumn(format="₹%.2f"),
+            "Today %": st.column_config.NumberColumn(format="%+.2f"),
+            "1M %": st.column_config.NumberColumn(format="%+.1f"),
+            "Score": st.column_config.ProgressColumn(min_value=-1, max_value=1, format="%+.2f"),
+            "RSI": st.column_config.NumberColumn(format="%.0f"),
+            "Vol x": st.column_config.NumberColumn(format="%.1f"),
+            "₹ cr/day": st.column_config.NumberColumn(format="%.1f"),
+        })
+        rows = ev.selection.rows if ev and ev.selection else []
+        if rows:
+            ui.open_stock(table.iloc[rows[0]]["Stock"])
+        if len(df) > 500:
+            st.caption("Showing the first 500. Narrow it down with the filters.")
+
+    ui.section("Market heatmap · 150 most traded stocks")
     mode = st.segmented_control("Heatmap colour", ["Signal for next session", "Today's change"],
-                                default="Signal for next session")
-    col = "Score" if mode != "Today's change" else "1D %"
-    rng = 0.6 if col == "Score" else 3
-    secs = list(df["Sector"].unique())
+                                default="Signal for next session", label_visibility="collapsed")
+    col = "score" if mode != "Today's change" else "change_pct"
+    rng = 0.6 if col == "score" else 3
+    hm = full[full["liquid"]].sort_values("traded_cr", ascending=False).head(150)
+    secs = list(hm["industry"].unique())
     fig = go.Figure(go.Treemap(
-        labels=list(df["Symbol"]) + secs + ["All stocks"],
-        parents=list(df["Sector"]) + ["All stocks"] * len(secs) + [""],
-        values=[1] * len(df) + [0] * len(secs) + [0], branchvalues="remainder",
-        marker=dict(colors=[ui.heat(x, rng) for x in df[col]] + ["#ffffff"] * (len(secs) + 1)),
-        customdata=[[a, f"{c:+.2f}", f"{sc:+.2f}"] for a, c, sc in zip(df["Action"], df["1D %"], df["Score"])]
+        labels=list(hm["symbol"]) + secs + ["All stocks"],
+        parents=list(hm["industry"]) + ["All stocks"] * len(secs) + [""],
+        values=list(np.sqrt(hm["traded_cr"])) + [0] * (len(secs) + 1), branchvalues="remainder",
+        marker=dict(colors=[ui.heat(x, rng) for x in hm[col]] + ["#ffffff"] * (len(secs) + 1)),
+        customdata=[[a, f"{c:+.2f}", f"{sc_:+.2f}"] for a, c, sc_ in zip(hm["action"], hm["change_pct"], hm["score"])]
                    + [["", "", ""]] * (len(secs) + 1),
         texttemplate="<b>%{label}</b><br>%{customdata[0]}<br>%{customdata[1]}%",
         hovertemplate="<b>%{label}</b><br>%{customdata[0]} · score %{customdata[2]}<br>Today %{customdata[1]}%<extra></extra>",
     ))
     fig.update_traces(root_color="white", marker_line_color="white", marker_line_width=1.5,
                       tiling_pad=2, pathbar_visible=False)
-    fig.update_layout(height=520, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="white")
+    fig.update_layout(height=560, margin=dict(l=0, r=0, t=0, b=0), paper_bgcolor="white")
     st.plotly_chart(fig, width="stretch", config=PLOT_CFG, theme=None)
-
-    c1, c2, c3 = st.columns([1.3, 1, 1])
-    show = c1.segmented_control("Show", ["All", "BUY", "SELL", "WAIT"], default="All")
-    sort = c2.selectbox("Sort by", ["Strongest signal", "Top gainers today", "Top losers today", "Most news"])
-    sec = c3.selectbox("Sector", ["All sectors"] + sorted(df["Sector"].unique()))
-    pick = [x for x in res if (show in (None, "All") or x["v"]["action"] == show)
-            and (sec == "All sectors" or sector_of.get(x["r"]["symbol"], "Other") == sec)]
-    key = {"Strongest signal": lambda x: -abs(x["r"]["score"]), "Top gainers today": lambda x: -x["r"]["change_pct"],
-           "Top losers today": lambda x: x["r"]["change_pct"], "Most news": lambda x: -x["r"]["news_count"]}[sort]
-    pick.sort(key=key)
-    st.caption(f"{len(pick)} stocks · tap a card for the full analysis")
-    ui.card_grid([ui.stock_card(x["r"], x["v"]) for x in pick])
     ui.disclaimer()
 
 
@@ -205,7 +271,7 @@ def _price_chart(d: pd.DataFrame, tf: str, pro: bool):
 
 
 def page_stock():
-    all_syms = list(_universe())
+    all_syms = list(dict.fromkeys(list(_universe()) + store.all_symbols()))
     qs = st.query_params.get("s")
     if qs:
         st.session_state["symbol"] = qs.upper()
@@ -213,7 +279,7 @@ def page_stock():
     opts = all_syms if cur in all_syms else [cur] + all_syms
     sel = st.selectbox("Search stock", opts, index=opts.index(cur),
                        format_func=lambda s: f"{config.name_of(s)} ({s})", label_visibility="collapsed")
-    with st.expander("Not in the list? Type any NSE symbol"):
+    with st.expander("Can't find it? Type the NSE symbol"):
         typed = st.text_input("NSE symbol", placeholder="e.g. IRCTC, ZYDUSLIFE, DMART").strip().upper()
         if typed:
             sel = typed
@@ -228,6 +294,7 @@ def page_stock():
         st.error(f"No price data for **{sym}**. Check the NSE symbol (e.g. HDFCBANK, M&M).")
         return
     r, v, bt1, bt5 = res["r"], res["v"], res["bt1"], res["bt5"]
+    v = store.full().gate(v, r)
 
     # ---- header
     wl = ui.get_watchlist()
@@ -338,7 +405,7 @@ def page_stock():
 def page_watchlist():
     st.markdown("<h1>My watchlist</h1>", unsafe_allow_html=True)
     wl = ui.get_watchlist()
-    choices = sorted(set(config.NIFTY50) | set(wl))
+    choices = sorted(set(store.all_symbols()) | set(config.NIFTY50) | set(wl))
     new = st.multiselect("Stocks", choices, default=wl, format_func=lambda s: f"{config.name_of(s)} ({s})",
                          label_visibility="collapsed", placeholder="Add stocks...")
     c1, c2 = st.columns([3, 1])

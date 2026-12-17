@@ -73,3 +73,55 @@ def stock(symbol: str):
 @st.cache_data(ttl=TTL, show_spinner=False)
 def radar(symbols: tuple[str, ...]):
     return nr.analyse(nr.collect(list(symbols)))
+
+
+# ---------------------------------------------------------------------------
+# Full market (every NSE stock), scanned in the background
+# ---------------------------------------------------------------------------
+from core import fullscan, universe  # noqa: E402
+
+
+@st.cache_resource
+def _scanner():
+    return fullscan.get()
+
+
+def full():
+    """Start/refresh the background scan if needed and return the scanner."""
+    sc = _scanner()
+    sc.ensure()
+    return sc
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def all_symbols() -> list[str]:
+    try:
+        df = universe.load()
+        from core import events
+        events.register_universe(df)
+        return sorted(df["symbol"].astype(str))
+    except Exception:
+        return list(config.NIFTY50)
+
+
+def ensure_names():
+    """Names live in module memory; reload after a server restart."""
+    if not config.EXTRA_NAMES:
+        try:
+            universe.load()
+        except Exception:
+            pass
+
+
+@st.fragment(run_every=4)
+def scan_progress():
+    sc = _scanner()
+    if sc.status == "running":
+        st.session_state["_scan_seen_running"] = True
+        frac = sc.progress()
+        label = ("Fetching the list of NSE stocks..." if sc.total == 0 else
+                 f"Scanning all NSE stocks · {sc.done:,} of {sc.total:,}" if sc.done < sc.total else
+                 "Matching today's news to every company...")
+        st.progress(frac, text=label)
+    elif st.session_state.pop("_scan_seen_running", False):
+        st.rerun(scope="app")

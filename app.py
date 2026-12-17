@@ -28,6 +28,7 @@ pages = [
     st.Page(vx.page_help, title="How it works", icon=":material/help:", url_path="help"),
 ]
 nav = st.navigation(pages, position="top")
+ui.PAGES["stock"] = pages[2]
 
 with st.sidebar:
     st.markdown("### 📈 StockPulse India")

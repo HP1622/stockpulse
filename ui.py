@@ -161,6 +161,16 @@ def strip(items: list[tuple[str, float, float]]):
     st.markdown(f"<div class='sp-strip'>{chips}</div>", unsafe_allow_html=True)
 
 
+PAGES: dict = {}
+
+
+def open_stock(symbol: str):
+    st.session_state["symbol"] = symbol
+    st.query_params["s"] = symbol
+    if "stock" in PAGES:
+        st.switch_page(PAGES["stock"])
+
+
 def stock_link(symbol: str) -> str:
     return f"./stock?s={quote(symbol)}"
 

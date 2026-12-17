@@ -102,7 +102,8 @@ def _extract(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
     return df
 
 
-def get_many_prices(symbols: list[str], period: str = config.PRICE_HISTORY) -> dict[str, pd.DataFrame]:
+def get_many_prices(symbols: list[str], period: str = config.PRICE_HISTORY,
+                    allow_fallback: bool = True) -> dict[str, pd.DataFrame]:
     """Batch download (fast), with per-stock fallback for anything the batch missed."""
     if DEMO:
         return {s: _demo_prices(yahoo_symbol(s)) for s in symbols}
@@ -126,13 +127,15 @@ def get_many_prices(symbols: list[str], period: str = config.PRICE_HISTORY) -> d
                     out[s] = df
             except Exception:
                 continue
-        missing = [s for s in symbols if s not in out]
+        missing = [s for s in symbols if s not in out] if allow_fallback else []
         for s in missing[:15]:  # don't hammer Yahoo if everything failed
             df = get_prices(s, period)
             if len(df) > 5:
                 out[s] = df
         return out
 
+    if not allow_fallback:  # full-market scan: don't keep thousands of frames in memory
+        return fetch()
     return _cached(f"many:{','.join(symbols)}:{period}", fetch)
 
 
